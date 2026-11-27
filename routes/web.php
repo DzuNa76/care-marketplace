@@ -64,6 +64,36 @@ Route::middleware('auth')->group(function () {
             UploadVerificationDocument::class
         )->name('provider.verification-documents');
 
+
+        // Preview dokumen milik provider yang sedang login
+        Route::get(
+            '/provider/verification-documents/{document}/file',
+            function (ProviderVerificationDocument $document) {
+                $providerProfileId = request()->user()?->providerProfile?->id;
+
+                abort_unless(
+                    $providerProfileId &&
+                    (int) $document->provider_profile_id === (int) $providerProfileId,
+                    403
+                );
+
+                abort_unless(
+                    Storage::disk('provider_documents')->exists($document->file_path),
+                    404
+                );
+
+                return response()->file(
+                    Storage::disk('provider_documents')->path($document->file_path),
+                    [
+                        'Content-Disposition' => 'inline; filename="' .
+                            basename($document->original_filename) . '"',
+                    ]
+                );
+            }
+        )->middleware(['auth', 'role:provider'])
+            ->name('provider.verification-documents.file');
+
+
         Route::livewire(
             '/provider/profile/edit',
             EditProfile::class

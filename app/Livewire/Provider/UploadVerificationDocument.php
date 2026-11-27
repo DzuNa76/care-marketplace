@@ -256,6 +256,8 @@ class UploadVerificationDocument extends Component
 
         $categorySlugs = [];
 
+        $documents = collect();
+
         if ($providerProfile) {
             $categorySlugs = $providerProfile
                 ->providerServices()
@@ -265,6 +267,11 @@ class UploadVerificationDocument extends Component
                 ->filter()
                 ->unique()
                 ->all();
+
+            $documents = ProviderVerificationDocument::query()
+                ->where('provider_profile_id', $providerProfile->id)
+                ->orderBy('document_type')
+                ->get();
         }
 
         $documentTypes = collect(ProviderDocumentType::cases())
@@ -293,7 +300,8 @@ class UploadVerificationDocument extends Component
 
         return view(
             'livewire.provider.upload-verification-document',
-            compact('documentTypes')
+            compact('documentTypes', 'documents')
         );
     }
+
 }

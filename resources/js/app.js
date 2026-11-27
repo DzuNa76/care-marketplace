@@ -1,1 +1,1 @@
-//
+import './pdf-viewer';

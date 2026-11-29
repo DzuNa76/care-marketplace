@@ -18,6 +18,11 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:customer')->group(function () {
         Route::view('/customer/dashboard', 'customer.dashboard')
             ->name('customer.dashboard');
+
+        Route::livewire(
+            '/customer/services',
+            'customer.browse-services'
+        )->name('customer.services.index');
     });
 
     Route::middleware('role:provider')->group(function () {

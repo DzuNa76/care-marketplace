@@ -29,6 +29,7 @@ new class extends Component
             ->get();
     }
 
+
     public function toggleStatus(int $serviceId): void
     {
         $providerProfile = Auth::user()->providerProfile;
@@ -36,8 +37,26 @@ new class extends Component
         abort_unless($providerProfile, 403);
 
         $service = ProviderService::query()
+            ->with('category')
             ->where('provider_profile_id', $providerProfile->id)
             ->findOrFail($serviceId);
+
+        // Jika layanan sedang nonaktif dan ingin diaktifkan
+        if (! $service->is_active) {
+            $categorySlug = $service->category?->slug;
+
+            if (
+                ! $categorySlug ||
+                ! $providerProfile->isVerifiedForCategory($categorySlug)
+            ) {
+                session()->flash(
+                    'error',
+                    'Layanan belum dapat diaktifkan. Pastikan seluruh dokumen wajib kategori ini telah disetujui admin dan masih berlaku.'
+                );
+
+                return;
+            }
+        }
 
         $service->update([
             'is_active' => ! $service->is_active,
@@ -45,9 +64,12 @@ new class extends Component
 
         session()->flash(
             'success',
-            'Status layanan berhasil diperbarui.'
+            $service->is_active
+                ? 'Layanan berhasil diaktifkan.'
+                : 'Layanan berhasil dinonaktifkan.'
         );
     }
+
 
     public function render()
     {
@@ -95,6 +117,17 @@ new class extends Component
 
         {{-- Daftar Layanan --}}
         <div class="rounded-xl bg-white p-6 shadow-sm">
+            @if (session()->has('success'))
+                <div class="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">
+                    {{ session('success') }}
+                </div>
+            @endif
+
+            @if (session()->has('error'))
+                <div class="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    {{ session('error') }}
+                </div>
+            @endif
             <div class="mb-4 flex items-center justify-between">
                 <h2 class="text-lg font-semibold text-gray-800">
                     Daftar Layanan
@@ -146,7 +179,21 @@ new class extends Component
 
                         {{ $service->prices->count() }} paket
                     </div>
+
                     <div class="mt-4 flex flex-wrap gap-2">
+
+                        {{-- Tombol Aktivasi --}}
+                        <button
+                            type="button"
+                            wire:click="toggleStatus({{ $service->id }})"
+                            wire:confirm="Apakah Anda yakin ingin {{ $service->is_active ? 'menonaktifkan' : 'mengaktifkan' }} layanan ini?"
+                            wire:loading.attr="disabled"
+                            class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                            {{ $service->is_active ? 'Nonaktifkan' : 'Aktifkan' }}
+                        </button>
+
+                        {{-- Kelola Paket Harga --}}
                         <a
                             href="{{ route('provider.services.prices.index', $service->id) }}"
                             class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
@@ -154,13 +201,17 @@ new class extends Component
                             Kelola Paket Harga
                         </a>
 
+                        {{-- Edit Layanan --}}
                         <a
                             href="{{ route('provider.services.edit', $service->id) }}"
                             class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                         >
                             Edit Layanan
                         </a>
+
                     </div>
+
+
                 </div>
             @empty
                 <div class="rounded-lg bg-gray-50 p-8 text-center">

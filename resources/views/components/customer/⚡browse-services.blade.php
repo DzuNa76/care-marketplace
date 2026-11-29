@@ -174,8 +174,10 @@ new class extends Component
         <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
 
             @forelse ($services as $service)
-                <div class="flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md">
-
+                <a
+                    href="{{ route('customer.services.show', $service->id) }}"
+                    class="block flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-md"
+                >
                     <div class="flex-1 space-y-4 p-5">
 
                         {{-- Kategori --}}
@@ -237,7 +239,7 @@ new class extends Component
                         </div>
 
                     </div>
-                </div>
+                </a>
 
             @empty
                 <div class="col-span-full rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">

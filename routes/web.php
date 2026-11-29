@@ -23,6 +23,11 @@ Route::middleware('auth')->group(function () {
             '/customer/services',
             'customer.browse-services'
         )->name('customer.services.index');
+
+        Route::livewire(
+            '/customer/services/{service}',
+            'customer.service-detail'
+        )->name('customer.services.show');
     });
 
     Route::middleware('role:provider')->group(function () {

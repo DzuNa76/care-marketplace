@@ -6,6 +6,7 @@ use Livewire\Component;
 new class extends Component
 {
     public ProviderService $service;
+    public ?int $selectedPriceId = null;
 
     public function mount(ProviderService $service): void
     {
@@ -30,6 +31,20 @@ new class extends Component
         );
 
         $this->service = $service;
+        $this->selectedPriceId = $service->prices->first()?->id;
+    }
+
+    public function selectPrice(int $priceId): void
+    {
+        $exists = $this->service
+            ->prices()
+            ->where('id', $priceId)
+            ->where('is_active', true)
+            ->exists();
+
+        abort_unless($exists, 404);
+
+        $this->selectedPriceId = $priceId;
     }
 };
 ?>
@@ -105,7 +120,14 @@ new class extends Component
 
                 <div class="mt-3 space-y-3">
                     @forelse ($service->prices as $price)
-                        <div class="flex items-center justify-between gap-4 rounded-lg border border-gray-200 p-4">
+                        <button
+                            type="button"
+                            wire:click="selectPrice({{ $price->id }})"
+                            class="flex w-full items-center justify-between gap-4 rounded-lg border p-4 text-left transition
+                                {{ $selectedPriceId === $price->id
+                                    ? 'border-blue-600 bg-blue-50'
+                                    : 'border-gray-200 bg-white hover:border-blue-300' }}"
+                        >
                             <div>
                                 <p class="font-medium text-gray-800">
                                     {{ $price->package_name }}
@@ -117,10 +139,16 @@ new class extends Component
                                 </p>
                             </div>
 
-                            <p class="font-bold text-blue-700">
-                                Rp {{ number_format($price->price, 0, ',', '.') }}
-                            </p>
-                        </div>
+                            <div class="text-right">
+                                <p class="font-bold text-blue-700">
+                                    Rp {{ number_format($price->price, 0, ',', '.') }}
+                                </p>
+
+                                <p class="mt-1 text-xs text-blue-600">
+                                    {{ $selectedPriceId === $price->id ? 'Terpilih' : 'Pilih paket' }}
+                                </p>
+                            </div>
+                        </button>
                     @empty
                         <p class="text-sm text-gray-500">
                             Belum ada paket harga aktif.

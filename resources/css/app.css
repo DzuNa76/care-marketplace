@@ -1,3 +1,4 @@
+
 @import 'tailwindcss';
 
 @source '../views/**/*.blade.php';
@@ -7,6 +8,91 @@
 @source '../../storage/framework/views/*.php';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        'Noto Color Emoji';
+
+    --color-brand-50: #eff6ff;
+    --color-brand-100: #dbeafe;
+    --color-brand-500: #3b82f6;
+    --color-brand-600: #2563eb;
+    --color-brand-700: #1d4ed8;
+    --color-brand-900: #1e3a8a;
+}
+
+/* Base */
+@layer base {
+    html {
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-slate-50 text-slate-800 antialiased;
+    }
+
+    button,
+    a {
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    button {
+        cursor: pointer;
+    }
+
+    input,
+    textarea,
+    select {
+        @apply transition duration-200;
+    }
+
+    input:focus,
+    textarea:focus,
+    select:focus {
+        @apply outline-none ring-2 ring-blue-100 border-blue-500;
+    }
+}
+
+/* Reusable components */
+@layer components {
+    .page-container {
+        @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+    }
+
+    .dashboard-card {
+        @apply rounded-2xl border border-slate-200 bg-white p-6
+        shadow-sm transition-all duration-300;
+    }
+
+    .dashboard-card:hover {
+        @apply -translate-y-1 border-blue-200 shadow-lg;
+    }
+
+    .primary-button {
+        @apply inline-flex items-center justify-center gap-2
+        rounded-xl bg-blue-600 px-5 py-3
+        font-semibold text-white transition-all duration-200
+        hover:bg-blue-700 active:scale-95
+        disabled:cursor-not-allowed disabled:opacity-50;
+    }
+
+    .secondary-button {
+        @apply inline-flex items-center justify-center
+        rounded-xl border border-slate-200 bg-white
+        px-5 py-3 font-medium text-slate-700
+        transition hover:bg-slate-50;
+    }
+
+    .section-title {
+        @apply text-xl font-bold tracking-tight text-slate-900;
+    }
+
+    .section-description {
+        @apply mt-2 text-sm leading-relaxed text-slate-500;
+    }
+
+    .form-input {
+        @apply w-full rounded-xl border border-slate-300
+        bg-white px-4 py-3 text-sm text-slate-800
+        placeholder:text-slate-400;
+    }
 }

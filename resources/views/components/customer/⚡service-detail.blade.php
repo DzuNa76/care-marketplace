@@ -2,11 +2,16 @@
 
 use App\Models\ProviderService;
 use Livewire\Component;
+use App\Models\Booking;
+use Illuminate\Support\Facades\Auth;
 
 new class extends Component
 {
     public ProviderService $service;
     public ?int $selectedPriceId = null;
+    public string $scheduledAt = '';
+    public string $serviceAddress = '';
+    public string $customerNote = '';
 
     public function mount(ProviderService $service): void
     {
@@ -46,6 +51,64 @@ new class extends Component
 
         $this->selectedPriceId = $priceId;
     }
+
+    public function createBooking(): void
+    {
+        $validated = $this->validate([
+            'selectedPriceId' => ['required', 'integer'],
+            'scheduledAt' => ['required', 'date', 'after:now'],
+            'serviceAddress' => ['required', 'string', 'max:2000'],
+            'customerNote' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        // Periksa kembali kelayakan layanan
+        $this->service->loadMissing('category', 'providerProfile');
+
+        abort_unless($this->service->is_active, 404);
+        abort_unless($this->service->category?->is_active, 404);
+        abort_unless(
+            $this->service->providerProfile?->isVerifiedForCategory(
+                $this->service->category->slug
+            ),
+            404
+        );
+
+        // Pastikan paket masih aktif dan milik layanan ini
+        $price = $this->service->prices()
+            ->where('id', $validated['selectedPriceId'])
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        Booking::create([
+            'customer_id' => Auth::id(),
+            'provider_service_id' => $this->service->id,
+            'provider_service_price_id' => $price->id,
+
+            // Snapshot paket dan harga
+            'package_name' => $price->package_name,
+            'duration_value' => $price->duration_value,
+            'duration_unit' => $price->duration_unit,
+            'price' => $price->price,
+
+            'scheduled_at' => $validated['scheduledAt'],
+            'service_address' => $validated['serviceAddress'],
+            'customer_note' => $validated['customerNote'] ?: null,
+
+            'status' => Booking::STATUS_PENDING_PROVIDER,
+        ]);
+
+        $this->reset([
+            'scheduledAt',
+            'serviceAddress',
+            'customerNote',
+        ]);
+
+        session()->flash(
+            'booking_success',
+            'Pemesanan berhasil dikirim. Menunggu konfirmasi provider.'
+        );
+    }
+
 };
 ?>
 
@@ -155,6 +218,113 @@ new class extends Component
                         </p>
                     @endforelse
                 </div>
+
+                <div class="mt-8 border-t border-gray-100 pt-6">
+                    <h2 class="text-lg font-semibold text-gray-900">
+                        Formulir Pemesanan
+                    </h2>
+
+                    @if ($selectedPriceId)
+                        @php
+                            $selectedPrice = $service->prices->firstWhere('id', $selectedPriceId);
+                        @endphp
+
+                        @if ($selectedPrice)
+                            <div class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
+                                <p class="text-sm text-blue-700">Paket yang dipilih</p>
+
+                                <p class="mt-1 font-semibold text-gray-900">
+                                    {{ $selectedPrice->package_name }}
+                                </p>
+
+                                <p class="mt-1 font-bold text-blue-700">
+                                    Rp {{ number_format($selectedPrice->price, 0, ',', '.') }}
+                                </p>
+                            </div>
+                        @endif
+                    @endif
+
+                    @if (session()->has('booking_success'))
+                        <div class="mt-4 rounded-lg bg-green-50 p-4 text-sm text-green-700">
+                            {{ session('booking_success') }}
+                        </div>
+                    @endif
+
+                    @if ($service->prices->isNotEmpty())
+                        <form wire:submit="createBooking" class="mt-5 space-y-5">
+
+                            <div>
+                                <label class="mb-2 block text-sm font-medium text-gray-700">
+                                    Tanggal dan Waktu Layanan
+                                </label>
+
+                                <input
+                                    type="datetime-local"
+                                    wire:model="scheduledAt"
+                                    min="{{ now()->format('Y-m-d\TH:i') }}"
+                                    class="w-full rounded-lg border border-gray-300 px-4 py-3"
+                                >
+
+                                @error('scheduledAt')
+                                    <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label class="mb-2 block text-sm font-medium text-gray-700">
+                                    Alamat Layanan
+                                </label>
+
+                                <textarea
+                                    wire:model="serviceAddress"
+                                    rows="3"
+                                    placeholder="Masukkan alamat lengkap lokasi layanan"
+                                    class="w-full rounded-lg border border-gray-300 px-4 py-3"
+                                ></textarea>
+
+                                @error('serviceAddress')
+                                    <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label class="mb-2 block text-sm font-medium text-gray-700">
+                                    Catatan Tambahan (Opsional)
+                                </label>
+
+                                <textarea
+                                    wire:model="customerNote"
+                                    rows="3"
+                                    placeholder="Tuliskan kebutuhan khusus jika ada"
+                                    class="w-full rounded-lg border border-gray-300 px-4 py-3"
+                                ></textarea>
+
+                                @error('customerNote')
+                                    <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <button
+                                type="submit"
+                                wire:loading.attr="disabled"
+                                class="w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                            >
+                                <span wire:loading.remove wire:target="createBooking">
+                                    Pesan Layanan
+                                </span>
+
+                                <span wire:loading wire:target="createBooking">
+                                    Memproses Pemesanan...
+                                </span>
+                            </button>
+                        </form>
+                    @else
+                        <p class="mt-3 text-sm text-gray-500">
+                            Belum tersedia paket harga untuk layanan ini.
+                        </p>
+                    @endif
+                </div>
+
             </div>
 
         </div>

@@ -28,6 +28,9 @@ Route::middleware('auth')->group(function () {
             '/customer/services/{service}',
             'customer.service-detail'
         )->name('customer.services.show');
+
+        Route::livewire('/customer/bookings', 'customer.my-bookings')
+            ->name('customer.bookings.index');
     });
 
     Route::middleware('role:provider')->group(function () {

@@ -72,4 +72,9 @@ class ProviderService extends Model
         // Pastikan dokumen wajib kategori sudah terverifikasi.
         return $providerProfile->isVerifiedForCategory($categorySlug);
     }
+
+    public function bookings(): HasMany
+    {
+        return $this->hasMany(Booking::class);
+    }
 }

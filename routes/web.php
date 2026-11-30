@@ -38,6 +38,11 @@ Route::middleware('auth')->group(function () {
             ->name('provider.dashboard');
 
         Route::livewire(
+            '/provider/bookings',
+            'provider.manage-bookings'
+        )->name('provider.bookings.index');
+
+        Route::livewire(
                 '/provider/services',
                 'provider.my-services'
             )->name('provider.services.index');
@@ -77,7 +82,6 @@ Route::middleware('auth')->group(function () {
             UploadVerificationDocument::class
         )->name('provider.verification-documents');
 
-
         // Preview dokumen milik provider yang sedang login
         Route::get(
             '/provider/verification-documents/{document}/file',
@@ -105,7 +109,6 @@ Route::middleware('auth')->group(function () {
             }
         )->middleware(['auth', 'role:provider'])
             ->name('provider.verification-documents.file');
-
 
         Route::livewire(
             '/provider/profile/edit',

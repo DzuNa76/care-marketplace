@@ -57,12 +57,34 @@
                 </a>
             </div>
 
-            <div class="rounded-xl bg-white p-6 shadow-sm">
-                <h3 class="font-semibold text-gray-800">Permintaan Booking</h3>
+            <a href="{{ route('provider.bookings.index') }}"
+                class="group block rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-blue-200 hover:shadow-lg">
+
+                <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
+                    <svg xmlns="http://www.w3.org/2000/svg"
+                        class="h-6 w-6"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor">
+                        <path stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M8 7V3m8 4V3M4 11h16M5 5h14a1 1 0 011 1v14H4V6a1 1 0 011-1z"/>
+                    </svg>
+                </div>
+
+                <h3 class="mt-4 font-semibold text-gray-800 group-hover:text-blue-700">
+                    Permintaan Booking
+                </h3>
+
                 <p class="mt-2 text-sm text-gray-500">
-                    Lihat permintaan pemesanan dari customer.
+                    Lihat pesanan masuk dan kelola permintaan pemesanan dari customer.
                 </p>
-            </div>
+
+                <p class="mt-4 text-sm font-semibold text-blue-600">
+                    Kelola Pesanan →
+                </p>
+            </a>
         </div>
     </main>
 

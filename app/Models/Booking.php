@@ -4,15 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Booking extends Model
 {
     public const STATUS_PENDING_PROVIDER = 'pending_provider';
-
     public const STATUS_ACCEPTED = 'accepted';
-
     public const STATUS_REJECTED = 'rejected';
-
+    public const STATUS_CANCELLATION_REQUESTED = 'cancellation_requested';
     public const STATUS_CANCELLED = 'cancelled';
 
     protected $fillable = [
@@ -51,5 +50,10 @@ class Booking extends Model
     public function providerServicePrice(): BelongsTo
     {
         return $this->belongsTo(ProviderServicePrice::class);
+    }
+
+    public function cancellationRequests(): HasMany
+    {
+        return $this->hasMany(BookingCancellationRequest::class);
     }
 }

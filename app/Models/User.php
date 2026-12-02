@@ -49,6 +49,14 @@ class User extends Authenticatable implements FilamentUser
     {
         return $this->hasMany(Booking::class, 'customer_id');
     }
+
+    public function requestedCancellations(): HasMany
+    {
+        return $this->hasMany(
+            BookingCancellationRequest::class,
+            'requester_id'
+        );
+    }
 }
 
 // Akun Customer

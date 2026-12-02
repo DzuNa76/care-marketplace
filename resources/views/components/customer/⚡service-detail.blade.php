@@ -4,6 +4,8 @@ use App\Models\ProviderService;
 use Livewire\Component;
 use App\Models\Booking;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
 
 new class extends Component
 {
@@ -61,7 +63,6 @@ new class extends Component
             'customerNote' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        // Periksa kembali kelayakan layanan
         $this->service->loadMissing('category', 'providerProfile');
 
         abort_unless($this->service->is_active, 404);
@@ -73,29 +74,87 @@ new class extends Component
             404
         );
 
-        // Pastikan paket masih aktif dan milik layanan ini
         $price = $this->service->prices()
             ->where('id', $validated['selectedPriceId'])
             ->where('is_active', true)
             ->firstOrFail();
 
-        Booking::create([
-            'customer_id' => Auth::id(),
-            'provider_service_id' => $this->service->id,
-            'provider_service_price_id' => $price->id,
+        $providerProfileId = $this->service->provider_profile_id;
 
-            // Snapshot paket dan harga
-            'package_name' => $price->package_name,
-            'duration_value' => $price->duration_value,
-            'duration_unit' => $price->duration_unit,
-            'price' => $price->price,
+        $result = DB::transaction(function () use (
+            $validated,
+            $price,
+            $providerProfileId
+        ) {
+            // Kunci profil provider agar pemeriksaan jadwal
+            // berjalan konsisten dengan proses penerimaan booking.
+            \App\Models\ProviderProfile::query()
+                ->whereKey($providerProfileId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            'scheduled_at' => $validated['scheduledAt'],
-            'service_address' => $validated['serviceAddress'],
-            'customer_note' => $validated['customerNote'] ?: null,
+            $newStart = Carbon::parse($validated['scheduledAt'])->startOfDay();
 
-            'status' => Booking::STATUS_PENDING_PROVIDER,
-        ]);
+            $newEnd = $this->getBookingEndExclusive(
+                $newStart,
+                $price->duration_value,
+                $price->duration_unit
+            );
+
+            // Periksa semua booking yang sudah diterima provider.
+            $acceptedBookings = Booking::query()
+                ->where('status', Booking::STATUS_ACCEPTED)
+                ->whereHas('providerService', function ($query) use ($providerProfileId) {
+                    $query->where('provider_profile_id', $providerProfileId);
+                })
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($acceptedBookings as $existingBooking) {
+                $existingStart = $existingBooking->scheduled_at
+                    ->copy()
+                    ->startOfDay();
+
+                $existingEnd = $this->getBookingEndExclusive(
+                    $existingStart,
+                    $existingBooking->duration_value,
+                    $existingBooking->duration_unit
+                );
+
+                $hasOverlap = $newStart->lt($existingEnd)
+                    && $existingStart->lt($newEnd);
+
+                if ($hasOverlap) {
+                    return 'conflict';
+                }
+            }
+
+            // Jika jadwal tersedia, buat booking baru.
+            Booking::create([
+                'customer_id' => Auth::id(),
+                'provider_service_id' => $this->service->id,
+                'provider_service_price_id' => $price->id,
+                'package_name' => $price->package_name,
+                'duration_value' => $price->duration_value,
+                'duration_unit' => $price->duration_unit,
+                'price' => $price->price,
+                'scheduled_at' => $validated['scheduledAt'],
+                'service_address' => $validated['serviceAddress'],
+                'customer_note' => $validated['customerNote'] ?: null,
+                'status' => Booking::STATUS_PENDING_PROVIDER,
+            ]);
+
+            return 'created';
+        });
+
+        if ($result === 'conflict') {
+            session()->flash(
+                'booking_error',
+                'Jadwal tidak tersedia. Provider sudah memiliki pesanan pada tanggal tersebut. Silakan pilih tanggal lain.'
+            );
+
+            return;
+        }
 
         $this->reset([
             'scheduledAt',
@@ -109,6 +168,23 @@ new class extends Component
         );
     }
 
+    private function getBookingEndExclusive(
+    Carbon $start,
+    int $durationValue,
+    string $durationUnit
+    ): Carbon {
+        $date = $start->copy()->startOfDay();
+
+        return match ($durationUnit) {
+            'day' => $date->addDays($durationValue),
+            'week' => $date->addWeeks($durationValue),
+            'month' => $date->addMonthsNoOverflow($durationValue),
+
+            default => throw new \InvalidArgumentException(
+                'Satuan durasi booking tidak valid.'
+            ),
+        };
+    }
 };
 ?>
 
@@ -247,6 +323,12 @@ new class extends Component
                     @if (session()->has('booking_success'))
                         <div class="mt-4 rounded-lg bg-green-50 p-4 text-sm text-green-700">
                             {{ session('booking_success') }}
+                        </div>
+                    @endif
+
+                    @if (session()->has('booking_error'))
+                        <div class="mb-4 rounded-lg bg-red-100 p-4 text-sm text-red-700">
+                            {{ session('booking_error') }}
                         </div>
                     @endif
 

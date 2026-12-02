@@ -271,7 +271,7 @@ new class extends Component
                             <button
                                 type="button"
                                 wire:click="openCancellationForm({{ $booking->id }})"
-                                class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700"
+                                class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
                             >
                                 Ajukan Pembatalan
                             </button>
@@ -336,7 +336,7 @@ new class extends Component
                         <button
                             type="submit"
                             wire:loading.attr="disabled"
-                            class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                            class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                         >
                             Kirim Permintaan
                         </button>

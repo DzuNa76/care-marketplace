@@ -3,6 +3,7 @@
 
 use App\Models\Booking;
 use App\Models\ProviderProfile;
+use App\Models\BookingCancellationRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
@@ -11,6 +12,8 @@ use Livewire\WithPagination;
 new class extends Component
 {
     use WithPagination;
+
+    public string $cancellationResponseReason = '';
 
     public function with(): array
     {
@@ -22,6 +25,7 @@ new class extends Component
             ->with([
                 'customer',
                 'providerService.category',
+                'cancellationRequests.requester',
             ])
             ->whereHas('providerService', function ($query) use ($providerProfile) {
                 $query->where(
@@ -72,7 +76,10 @@ new class extends Component
             // Ambil semua booking yang sudah diterima provider,
             // termasuk booking dari kategori layanan lainnya.
             $acceptedBookings = Booking::query()
-                ->where('status', Booking::STATUS_ACCEPTED)
+                ->whereIn('status', [
+                    Booking::STATUS_ACCEPTED,
+                    Booking::STATUS_CANCELLATION_REQUESTED,
+                ])
                 ->whereHas('providerService', function ($query) use ($providerProfile) {
                     $query->where('provider_profile_id', $providerProfile->id);
                 })
@@ -173,6 +180,157 @@ new class extends Component
         session()->flash(
             'success',
             'Pesanan berhasil ditolak.'
+        );
+    }
+
+    public function approveCancellation(int $bookingId): void
+    {
+        $providerProfile = Auth::user()->providerProfile;
+
+        abort_unless($providerProfile, 403);
+
+        $result = DB::transaction(function () use ($providerProfile, $bookingId) {
+
+            ProviderProfile::query()
+                ->whereKey($providerProfile->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $booking = Booking::query()
+                ->whereKey($bookingId)
+                ->where('status', Booking::STATUS_CANCELLATION_REQUESTED)
+                ->whereHas('providerService', function ($query) use ($providerProfile) {
+                    $query->where('provider_profile_id', $providerProfile->id);
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $request = BookingCancellationRequest::query()
+                ->where('booking_id', $booking->id)
+                ->where('status', BookingCancellationRequest::STATUS_PENDING)
+                ->lockForUpdate()
+                ->latest()
+                ->firstOrFail();
+
+            // Provider hanya boleh menanggapi permintaan customer.
+            abort_unless($request->requester_id !== Auth::id(), 403);
+
+            if ($request->response_deadline->isPast()) {
+                $request->update([
+                    'status' => BookingCancellationRequest::STATUS_ESCALATED,
+                ]);
+
+                return 'expired';
+            }
+
+            $request->update([
+                'status' => BookingCancellationRequest::STATUS_APPROVED,
+                'responded_by' => Auth::id(),
+                'response_reason' => 'Pembatalan disetujui oleh provider.',
+                'responded_at' => now(),
+            ]);
+
+            $booking->update([
+                'status' => Booking::STATUS_CANCELLED,
+            ]);
+
+            return 'approved';
+        });
+
+        if ($result === 'expired') {
+            session()->flash(
+                'booking_error',
+                'Batas waktu tanggapan telah berakhir. Permintaan perlu ditangani admin.'
+            );
+
+            return;
+        }
+
+        session()->flash(
+            'booking_success',
+            'Pembatalan disetujui. Booking berhasil dibatalkan dan jadwal provider tersedia kembali.'
+        );
+    }
+
+    public function rejectCancellation(int $bookingId): void
+    {
+        $this->validate([
+            'cancellationResponseReason' => [
+                'required',
+                'string',
+                'min:10',
+                'max:2000',
+            ],
+        ], [
+            'cancellationResponseReason.required' => 'Alasan penolakan wajib diisi.',
+            'cancellationResponseReason.min' => 'Alasan minimal 10 karakter.',
+        ]);
+
+        $providerProfile = Auth::user()->providerProfile;
+
+        abort_unless($providerProfile, 403);
+
+        $result = DB::transaction(function () use ($providerProfile, $bookingId) {
+
+            ProviderProfile::query()
+                ->whereKey($providerProfile->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $booking = Booking::query()
+                ->whereKey($bookingId)
+                ->where('status', Booking::STATUS_CANCELLATION_REQUESTED)
+                ->whereHas('providerService', function ($query) use ($providerProfile) {
+                    $query->where('provider_profile_id', $providerProfile->id);
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $request = BookingCancellationRequest::query()
+                ->where('booking_id', $booking->id)
+                ->where('status', BookingCancellationRequest::STATUS_PENDING)
+                ->lockForUpdate()
+                ->latest()
+                ->firstOrFail();
+
+            abort_unless($request->requester_id !== Auth::id(), 403);
+
+            if ($request->response_deadline->isPast()) {
+                $request->update([
+                    'status' => BookingCancellationRequest::STATUS_ESCALATED,
+                ]);
+
+                return 'expired';
+            }
+
+            $request->update([
+                'status' => BookingCancellationRequest::STATUS_REJECTED,
+                'responded_by' => Auth::id(),
+                'response_reason' => $this->cancellationResponseReason,
+                'responded_at' => now(),
+            ]);
+
+            $booking->update([
+                'status' => Booking::STATUS_ACCEPTED,
+            ]);
+
+            return 'rejected';
+        });
+
+        if ($result === 'expired') {
+            session()->flash(
+                'booking_error',
+                'Batas waktu tanggapan telah berakhir. Permintaan perlu ditangani admin.'
+            );
+
+            return;
+        }
+
+        $this->cancellationResponseReason = '';
+
+        session()->flash(
+            'booking_success',
+            'Permintaan pembatalan ditolak. Booking kembali berstatus diterima.'
         );
     }
 
@@ -305,6 +463,100 @@ new class extends Component
                     @endif
 
                 </div>
+
+                @if ($booking->status === 'cancellation_requested')
+
+                    @php
+                        $cancellationRequest = $booking->cancellationRequests
+                            ->where('status', 'pending')
+                            ->sortByDesc('created_at')
+                            ->first();
+                    @endphp
+
+                    @if ($cancellationRequest && $cancellationRequest->requester_id !== auth()->id())
+
+                        <div class="mt-6 rounded-xl border border-orange-200 bg-orange-50 p-5">
+
+                            <h3 class="font-bold text-orange-900">
+                                Permintaan Pembatalan
+                            </h3>
+
+                            <p class="mt-3 text-sm text-gray-700">
+                                **Pengaju:** {{ $cancellationRequest->requester->name }}
+                            </p>
+
+                            <p class="mt-3 text-sm font-semibold text-gray-700">
+                                Alasan Pembatalan:
+                            </p>
+
+                            <p class="mt-1 text-sm text-gray-700">
+                                {{ $cancellationRequest->reason }}
+                            </p>
+
+                            <p class="mt-3 text-sm text-gray-600">
+                                Batas tanggapan:
+                                {{ $cancellationRequest->response_deadline->format('d M Y, H:i') }}
+                            </p>
+
+                            @if ($cancellationRequest->response_deadline->isFuture())
+
+                                <div class="mt-5 flex flex-wrap gap-3">
+
+                                    <button
+                                        type="button"
+                                        wire:click="approveCancellation({{ $booking->id }})"
+                                        wire:confirm="Apakah Anda yakin menyetujui pembatalan ini?"
+                                        wire:loading.attr="disabled"
+                                        class="rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700">
+                                        Setujui Pembatalan
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        wire:click="$set('cancellationResponseReason', '')"
+                                        class="rounded-lg border border-red-300 px-5 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50">
+                                        Tolak Pembatalan
+                                    </button>
+
+                                </div>
+
+                                <div class="mt-4">
+                                    <label class="mb-2 block text-sm font-semibold text-gray-700">
+                                        Alasan jika menolak pembatalan
+                                    </label>
+
+                                    <textarea
+                                        wire:model="cancellationResponseReason"
+                                        rows="3"
+                                        class="w-full rounded-lg border border-gray-300 p-3 text-sm"
+                                        placeholder="Jelaskan alasan penolakan..."
+                                    ></textarea>
+
+                                    @error('cancellationResponseReason')
+                                        <p class="mt-1 text-sm text-red-600">
+                                            {{ $message }}
+                                        </p>
+                                    @enderror
+
+                                    <button
+                                        type="button"
+                                        wire:click="rejectCancellation({{ $booking->id }})"
+                                        wire:confirm="Apakah Anda yakin menolak permintaan pembatalan ini?"
+                                        class="mt-3 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700">
+                                        Kirim Penolakan
+                                    </button>
+                                </div>
+
+                            @else
+                                <p class="mt-4 text-sm font-medium text-red-700">
+                                    Batas waktu respons telah berakhir. Permintaan perlu diperiksa admin.
+                                </p>
+                            @endif
+
+                        </div>
+
+                    @endif
+                @endif
 
                 @if ($booking->status === 'pending_provider')
                     <div class="mt-6 flex flex-wrap gap-3 border-t border-gray-100 pt-5">

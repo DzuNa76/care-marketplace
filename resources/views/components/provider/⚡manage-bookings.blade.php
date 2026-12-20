@@ -14,6 +14,8 @@ new class extends Component
     use WithPagination;
 
     public string $cancellationResponseReason = '';
+    public ?int $cancellationBookingId = null;
+    public string $cancellationReason = '';
 
     public function with(): array
     {
@@ -183,6 +185,107 @@ new class extends Component
         );
     }
 
+    public function openCancellationForm(int $bookingId): void
+    {
+        $this->cancellationBookingId = $bookingId;
+        $this->cancellationReason = '';
+        $this->resetValidation();
+    }
+
+    public function closeCancellationForm(): void
+    {
+        $this->cancellationBookingId = null;
+        $this->cancellationReason = '';
+        $this->resetValidation();
+    }
+
+    public function requestCancellation(): void
+    {
+        $this->validate([
+            'cancellationBookingId' => [
+                'required',
+                'integer',
+            ],
+            'cancellationReason' => [
+                'required',
+                'string',
+                'min:10',
+                'max:2000',
+            ],
+        ], [
+            'cancellationReason.required' => 'Alasan pembatalan wajib diisi.',
+            'cancellationReason.min' => 'Alasan minimal 10 karakter.',
+            'cancellationReason.max' => 'Alasan maksimal 2000 karakter.',
+        ]);
+
+        $providerProfile = Auth::user()->providerProfile;
+
+        abort_unless($providerProfile, 403);
+
+        $result = DB::transaction(function () use ($providerProfile) {
+
+            ProviderProfile::query()
+                ->whereKey($providerProfile->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $booking = Booking::query()
+                ->whereKey($this->cancellationBookingId)
+                ->whereHas('providerService', function ($query) use ($providerProfile) {
+                    $query->where('provider_profile_id', $providerProfile->id);
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($booking->status !== Booking::STATUS_ACCEPTED) {
+                return 'invalid_status';
+            }
+
+            $existingRequest = BookingCancellationRequest::query()
+                ->where('booking_id', $booking->id)
+                ->whereIn('status', [
+                    BookingCancellationRequest::STATUS_PENDING,
+                    BookingCancellationRequest::STATUS_ESCALATED,
+                ])
+                ->exists();
+
+            if ($existingRequest) {
+                return 'existing_request';
+            }
+
+            BookingCancellationRequest::create([
+                'booking_id' => $booking->id,
+                'requester_id' => Auth::id(),
+                'reason' => $this->cancellationReason,
+                'status' => BookingCancellationRequest::STATUS_PENDING,
+                'response_deadline' => now()->addHours(24),
+            ]);
+
+            $booking->update([
+                'status' => Booking::STATUS_CANCELLATION_REQUESTED,
+            ]);
+
+            return 'success';
+        });
+
+        if ($result === 'invalid_status') {
+            session()->flash('booking_error', 'Booking tidak dapat diajukan untuk pembatalan karena statusnya sudah berubah.');
+            return;
+        }
+
+        if ($result === 'existing_request') {
+            session()->flash('booking_error', 'Masih terdapat permintaan pembatalan yang belum diselesaikan.');
+            return;
+        }
+
+        $this->closeCancellationForm();
+
+        session()->flash(
+            'booking_success',
+            'Permintaan pembatalan berhasil dikirim kepada customer.'
+        );
+    }
+
     public function approveCancellation(int $bookingId): void
     {
         $providerProfile = Auth::user()->providerProfile;
@@ -340,6 +443,7 @@ new class extends Component
             'pending_provider' => 'Menunggu Konfirmasi',
             'accepted' => 'Diterima',
             'rejected' => 'Ditolak',
+            'cancellation_requested' => 'Menunggu Persetujuan Pembatalan',
             'cancelled' => 'Dibatalkan',
             default => 'Tidak Diketahui',
         };
@@ -351,6 +455,7 @@ new class extends Component
             'pending_provider' => 'bg-yellow-100 text-yellow-800',
             'accepted' => 'bg-green-100 text-green-800',
             'rejected' => 'bg-red-100 text-red-800',
+            'cancellation_requested' => 'bg-orange-100 text-orange-800',
             'cancelled' => 'bg-gray-100 text-gray-700',
             default => 'bg-gray-100 text-gray-700',
         };
@@ -464,16 +569,17 @@ new class extends Component
 
                 </div>
 
+
                 @if ($booking->status === 'cancellation_requested')
 
                     @php
                         $cancellationRequest = $booking->cancellationRequests
-                            ->where('status', 'pending')
-                            ->sortByDesc('created_at')
+                            ->whereIn('status', ['pending', 'escalated'])
+                            ->sortByDesc('id')
                             ->first();
                     @endphp
 
-                    @if ($cancellationRequest && $cancellationRequest->requester_id !== auth()->id())
+                    @if ($cancellationRequest)
 
                         <div class="mt-6 rounded-xl border border-orange-200 bg-orange-50 p-5">
 
@@ -482,7 +588,8 @@ new class extends Component
                             </h3>
 
                             <p class="mt-3 text-sm text-gray-700">
-                                **Pengaju:** {{ $cancellationRequest->requester->name }}
+                                <strong>Pengaju:</strong>
+                                {{ $cancellationRequest->requester->name }}
                             </p>
 
                             <p class="mt-3 text-sm font-semibold text-gray-700">
@@ -498,64 +605,140 @@ new class extends Component
                                 {{ $cancellationRequest->response_deadline->format('d M Y, H:i') }}
                             </p>
 
-                            @if ($cancellationRequest->response_deadline->isFuture())
+                            {{-- Permintaan sudah diteruskan ke admin --}}
+                            @if ($cancellationRequest->status === 'escalated')
 
-                                <div class="mt-5 flex flex-wrap gap-3">
+                                <div class="mt-4 rounded-lg border border-red-200 bg-red-100 p-4">
+                                    <p class="text-sm font-semibold text-red-800">
+                                        Permintaan Menunggu Penanganan Admin
+                                    </p>
 
-                                    <button
-                                        type="button"
-                                        wire:click="approveCancellation({{ $booking->id }})"
-                                        wire:confirm="Apakah Anda yakin menyetujui pembatalan ini?"
-                                        wire:loading.attr="disabled"
-                                        class="rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700">
-                                        Setujui Pembatalan
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        wire:click="$set('cancellationResponseReason', '')"
-                                        class="rounded-lg border border-red-300 px-5 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50">
-                                        Tolak Pembatalan
-                                    </button>
-
+                                    <p class="mt-1 text-sm text-red-700">
+                                        Batas waktu tanggapan telah berakhir.
+                                        Permintaan pembatalan sedang menunggu keputusan admin.
+                                    </p>
                                 </div>
 
-                                <div class="mt-4">
-                                    <label class="mb-2 block text-sm font-semibold text-gray-700">
-                                        Alasan jika menolak pembatalan
-                                    </label>
+                            {{-- Permintaan diajukan oleh provider sendiri --}}
+                            @elseif ((int) $cancellationRequest->requester_id === (int) auth()->id())
 
-                                    <textarea
-                                        wire:model="cancellationResponseReason"
-                                        rows="3"
-                                        class="w-full rounded-lg border border-gray-300 p-3 text-sm"
-                                        placeholder="Jelaskan alasan penolakan..."
-                                    ></textarea>
+                                @if ($cancellationRequest->response_deadline->isFuture())
 
-                                    @error('cancellationResponseReason')
-                                        <p class="mt-1 text-sm text-red-600">
-                                            {{ $message }}
+                                    <div class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
+                                        <p class="text-sm font-semibold text-blue-800">
+                                            Menunggu Tanggapan Customer
                                         </p>
-                                    @enderror
 
-                                    <button
-                                        type="button"
-                                        wire:click="rejectCancellation({{ $booking->id }})"
-                                        wire:confirm="Apakah Anda yakin menolak permintaan pembatalan ini?"
-                                        class="mt-3 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700">
-                                        Kirim Penolakan
-                                    </button>
-                                </div>
+                                        <p class="mt-1 text-sm text-blue-700">
+                                            Permintaan pembatalan Anda telah dikirim.
+                                            Customer memiliki waktu hingga batas tanggapan
+                                            untuk menyetujui atau menolak permintaan tersebut.
+                                        </p>
+                                    </div>
 
+                                @else
+
+                                    <div class="mt-4 rounded-lg border border-red-200 bg-red-100 p-4">
+                                        <p class="text-sm font-semibold text-red-800">
+                                            Batas Tanggapan Customer Berakhir
+                                        </p>
+
+                                        <p class="mt-1 text-sm text-red-700">
+                                            Customer belum memberikan tanggapan dalam waktu
+                                            yang ditentukan. Permintaan perlu ditangani admin.
+                                        </p>
+                                    </div>
+
+                                @endif
+
+                            {{-- Permintaan diajukan oleh customer --}}
                             @else
-                                <p class="mt-4 text-sm font-medium text-red-700">
-                                    Batas waktu respons telah berakhir. Permintaan perlu diperiksa admin.
-                                </p>
+
+                                @if ($cancellationRequest->response_deadline->isFuture())
+
+                                    <div class="mt-4 rounded-lg border border-orange-200 bg-white p-4">
+                                        <p class="text-sm font-semibold text-orange-800">
+                                            Customer Mengajukan Pembatalan
+                                        </p>
+
+                                        <p class="mt-1 text-sm text-gray-600">
+                                            Silakan setujui atau tolak permintaan pembatalan
+                                            sebelum batas waktu tanggapan berakhir.
+                                        </p>
+                                    </div>
+
+                                    <div class="mt-5 flex flex-wrap gap-3">
+
+                                        <button
+                                            type="button"
+                                            wire:click="approveCancellation({{ $booking->id }})"
+                                            wire:confirm="Apakah Anda yakin menyetujui pembatalan ini?"
+                                            wire:loading.attr="disabled"
+                                            class="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                                            Setujui Pembatalan
+                                        </button>
+
+                                    </div>
+
+                                    <div class="mt-4">
+                                        <label class="mb-2 block text-sm font-semibold text-gray-700">
+                                            Alasan jika menolak pembatalan
+                                        </label>
+
+                                        <textarea
+                                            wire:model="cancellationResponseReason"
+                                            rows="3"
+                                            maxlength="2000"
+                                            class="w-full rounded-lg border border-gray-300 p-3 text-sm"
+                                            placeholder="Jelaskan alasan penolakan..."
+                                        ></textarea>
+
+                                        @error('cancellationResponseReason')
+                                            <p class="mt-1 text-sm text-red-600">
+                                                {{ $message }}
+                                            </p>
+                                        @enderror
+
+                                        <button
+                                            type="button"
+                                            wire:click="rejectCancellation({{ $booking->id }})"
+                                            wire:confirm="Apakah Anda yakin menolak permintaan pembatalan ini?"
+                                            wire:loading.attr="disabled"
+                                            class="mt-3 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                                            Kirim Penolakan
+                                        </button>
+                                    </div>
+
+                                @else
+
+                                    <div class="mt-4 rounded-lg border border-red-200 bg-red-100 p-4">
+                                        <p class="text-sm font-semibold text-red-800">
+                                            Batas Waktu Tanggapan Berakhir
+                                        </p>
+
+                                        <p class="mt-1 text-sm text-red-700">
+                                            Batas waktu untuk menanggapi permintaan customer
+                                            telah berakhir. Permintaan perlu ditangani admin.
+                                        </p>
+                                    </div>
+
+                                @endif
+
                             @endif
 
                         </div>
 
+                    @else
+
+                        <div class="mt-6 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                            <p class="text-sm text-gray-700">
+                                Permintaan pembatalan belum dapat ditampilkan.
+                                Silakan hubungi admin untuk pemeriksaan lebih lanjut.
+                            </p>
+                        </div>
+
                     @endif
+
                 @endif
 
                 @if ($booking->status === 'pending_provider')
@@ -578,6 +761,70 @@ new class extends Component
                             class="rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                             Tolak Pesanan
                         </button>
+
+                    </div>
+                @endif
+
+                @if ($booking->status === 'accepted')
+                    <div class="mt-6 border-t border-gray-100 pt-5">
+                        <button
+                            type="button"
+                            wire:click="openCancellationForm({{ $booking->id }})"
+                            class="rounded-lg border border-red-300 px-5 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50">
+                            Ajukan Pembatalan
+                        </button>
+                    </div>
+                @endif
+
+                @if ($cancellationBookingId === $booking->id)
+                    <div class="mt-4 rounded-xl border border-red-200 bg-red-50 p-5">
+
+                        <h3 class="font-bold text-red-900">
+                            Ajukan Pembatalan Booking
+                        </h3>
+
+                        <p class="mt-2 text-sm text-gray-600">
+                            Customer akan menerima permintaan pembatalan dan memiliki waktu
+                            24 jam untuk memberikan tanggapan.
+                        </p>
+
+                        <div class="mt-4">
+                            <label class="mb-2 block text-sm font-semibold text-gray-700">
+                                Alasan Pembatalan
+                            </label>
+
+                            <textarea
+                                wire:model="cancellationReason"
+                                rows="4"
+                                maxlength="2000"
+                                class="w-full rounded-lg border border-gray-300 bg-white p-3 text-sm"
+                                placeholder="Jelaskan alasan Anda mengajukan pembatalan..."
+                            ></textarea>
+
+                            @error('cancellationReason')
+                                <p class="mt-1 text-sm text-red-600">
+                                    {{ $message }}
+                                </p>
+                            @enderror
+                        </div>
+
+                        <div class="mt-4 flex flex-wrap gap-3">
+                            <button
+                                type="button"
+                                wire:click="requestCancellation"
+                                wire:confirm="Apakah Anda yakin mengajukan pembatalan booking ini?"
+                                wire:loading.attr="disabled"
+                                class="rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                                Kirim Permintaan
+                            </button>
+
+                            <button
+                                type="button"
+                                wire:click="closeCancellationForm"
+                                class="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                                Batal
+                            </button>
+                        </div>
 
                     </div>
                 @endif

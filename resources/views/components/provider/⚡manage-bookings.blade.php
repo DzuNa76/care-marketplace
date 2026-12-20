@@ -511,9 +511,24 @@ new class extends Component
                         </p>
                     </div>
 
+                    @php
+                        $latestCancellationRequest = $booking->cancellationRequests
+                            ->sortByDesc('id')
+                            ->first();
+
+                        $isCancellationEscalated =
+                            $booking->status === 'cancellation_requested'
+                            && $latestCancellationRequest?->status === 'escalated';
+                    @endphp
+
                     <span class="rounded-full px-3 py-1 text-xs font-semibold
-                        {{ $this->statusColor($booking->status) }}">
-                        {{ $this->statusLabel($booking->status) }}
+                        {{ $isCancellationEscalated
+                            ? 'bg-red-100 text-red-800'
+                            : $this->statusColor($booking->status) }}">
+
+                        {{ $isCancellationEscalated
+                            ? 'Menunggu Penanganan Admin'
+                            : $this->statusLabel($booking->status) }}
                     </span>
                 </div>
 
